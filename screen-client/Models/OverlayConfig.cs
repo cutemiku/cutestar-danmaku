@@ -30,6 +30,10 @@ public sealed class OverlayConfig
     /// <summary>设备标识：首次启动生成并持久化，作为大屏接入请求与领钥凭证。</summary>
     public string DeviceId { get; set; } = "";
 
+    /// <summary>去掉尾部斜杠的服务器基地址。浏览器复制地址常带末尾 "/"（如
+    /// "https://host/path/"），若直接拼接会得到 "//api/..." 双斜线导致部分网关/路由解析失败。</summary>
+    public string ServerBaseUrl => ServerUrl.TrimEnd('/');
+
     public static bool ConfigExists() => File.Exists(ConfigPath);
 
     /// <summary>校验服务地址：必须为 http/https 且含主机名（防任意协议/内网 SSRF 注入）。</summary>

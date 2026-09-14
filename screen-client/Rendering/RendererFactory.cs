@@ -29,9 +29,20 @@ public static class RendererFactory
 
         if (mode == "gpu")
         {
-            var gpu = new GpuDanmakuRenderer(config);
-            gpu.Start();
-            return gpu;
+            try
+            {
+                var gpu = new GpuDanmakuRenderer(config);
+                gpu.Start();
+                return gpu;
+            }
+            catch (Exception ex)
+            {
+                // 显式选择 Gpu 时也不能让初始化异常冒到 UI 线程（否则主窗口卡死）。
+                // 记录到运行日志并回退软件渲染，保证任何配置下程序都能启动。
+                System.Diagnostics.Debug.WriteLine($"[RendererFactory] GPU 初始化失败，降级到软件渲染: {ex.Message}");
+                Cutestar.Screen.Services.ScreenLog.Write($"[RendererFactory] GPU 渲染不可用，已回退软件渲染: {ex.Message}");
+                return CreateSoftware(config, host, getPixelsPerDip);
+            }
         }
 
         // software 或其他值

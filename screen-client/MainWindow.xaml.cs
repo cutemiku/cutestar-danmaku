@@ -263,7 +263,7 @@ public partial class MainWindow : Window
         try
         {
             resp = await http.GetAsync(
-                $"{_config.ServerUrl}/api/v1/public/activities/{_config.ActivityCode}");
+                $"{_config.ServerBaseUrl}/api/v1/public/activities/{_config.ActivityCode}");
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
@@ -328,7 +328,7 @@ public partial class MainWindow : Window
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
             var resp = await http.GetAsync(
-                $"{_config.ServerUrl}/api/v1/public/activities/{_config.ActivityCode}");
+                $"{_config.ServerBaseUrl}/api/v1/public/activities/{_config.ActivityCode}");
             // 活动已注销（404）：即使 WS 未断开也要求重新配置（弹窗，60s 去重避免重复打扰）
             if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
