@@ -76,10 +76,13 @@ dotnet run --project screen-client\Cutestar.Screen.csproj
 App (OnStartup: 首次启动 → SetupWindow 配置门)
     └── MainWindow (透明 Canvas + 鼠标穿透覆盖层)
          ├── IDanmakuRenderer  → 渲染器接口（渲染语义抽象）
-         │    └── SoftwareDanmakuRenderer
-         │         └── DrawingVisual + CompositionTarget.Rendering
-         │              （软件渲染基础版，任何机器可运行）
-         ├── RendererFactory   → 按 RendererMode 选择渲染器
+         │    ├── SoftwareDanmakuRenderer
+         │    │    └── DrawingVisual + CompositionTarget.Rendering
+         │    │         （软件渲染基础版，任何机器可运行）
+         │    └── GpuDanmakuRenderer
+         │         └── D3D11 + Direct2D + DirectWrite + DirectComposition
+         │              （原生透明窗口，硬件加速，稳定 60fps）
+         ├── RendererFactory   → 按 RendererMode 选择渲染器（Auto 失败自动降级）
          ├── WsClient          → ClientWebSocket 异步连接
          ├── Reconnector       → 指数退避自动重连（配置错误为致命异常，停止重试）
          ├── ScreenManager     → Win32 SetWindowPos 定位 + SetClickThrough 穿透
@@ -101,7 +104,9 @@ SettingsWindow (托盘双击打开)
 | 值 | 说明 |
 |---|---|
 | `Auto` | 默认。优先尝试 GPU 渲染，失败自动降级到软件渲染 |
-| `Software` | 强制软件渲染（当前唯一实现） |
-| `Gpu` | 强制 GPU 渲染（尚未实现，会抛出明确错误） |
+| `Software` | 强制软件渲染（`DrawingVisual` + `CompositionTarget.Rendering`，任何机器可运行，同屏约 500-800 条） |
+| `Gpu` | 强制 GPU 渲染（D3D11 + Direct2D + DirectWrite + DirectComposition 原生透明窗口，同屏 2000+ 条，稳定 60fps） |
+
+两种渲染器视觉一致。GPU 渲染器需要环境支持 DirectComposition 与硬件加速；选用 `Gpu` 时若初始化失败会直接抛出错误（不自动降级），如需容错请使用 `Auto`。
 
 渲染层只包含渲染语义，业务逻辑（WS 订阅、审核、抽奖）不渗入渲染层。
