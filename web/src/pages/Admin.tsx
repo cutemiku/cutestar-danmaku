@@ -1,3 +1,4 @@
+import ActivityQr from "./ActivityQr";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   adminLogin,
@@ -670,6 +671,7 @@ function Console({ adminToken, onLogout }: { adminToken: string; onLogout: () =>
             </option>
           ))}
         </select>
+        {activity && <ActivityQr key={activity.id} activity={activity} adminToken={adminToken} />}
         {activeTab === "activity" && <button
           className="outline-button"
           disabled={!activity}

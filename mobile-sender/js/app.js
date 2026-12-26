@@ -113,7 +113,6 @@ function renderEntry() {
             maxlength="32"
             autocomplete="off"
             autocapitalize="characters"
-            value="${state.code}"
           />
           <div class="input-line"></div>
         </div>
@@ -134,6 +133,7 @@ function renderEntry() {
   const input = container.querySelector('#code-input');
   const btn = container.querySelector('#enter-btn');
 
+  input.value = state.code;
   input.focus();
 
   input.addEventListener('input', (e) => {
@@ -610,7 +610,12 @@ const presetCode = getPresetCode();
 
 // 如果有缓存会话，尝试恢复
 const cachedSession = loadSession();
-if (cachedSession) {
+if (presetCode) {
+  // 扫码指定的活动优先，仅在活动 ID 匹配时恢复缓存会话。
+  state.code = presetCode;
+  render();
+  handleEnter();
+} else if (cachedSession) {
   // 预加载活动信息
   state.code = '';
   state.session = cachedSession;
@@ -626,21 +631,6 @@ if (cachedSession) {
     startPolling();
   }).catch(() => {
     clearSession();
-    render();
-  });
-} else if (presetCode) {
-  // URL 预填活动码：自动查询活动信息
-  state.code = presetCode;
-  render();
-  api.getActivity(presetCode).then(activity => {
-    state.activity = activity;
-    state.customColor = sanitizeColor(activity.danmaku_default_color || '#FFFFFF');
-    state.allowCustomColor = activity.allow_custom_color || false;
-    state.allowMultiline = activity.allow_multiline || false;
-    state.submissionPaused = activity.submission_paused || false;
-    setPage('join');
-  }).catch(() => {
-    state.errorMsg = '活动不存在或已结束';
     render();
   });
 } else {

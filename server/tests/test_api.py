@@ -514,3 +514,12 @@ async def test_cross_activity_token_rejected(client: AsyncClient, admin_token: s
         headers={"Authorization": f"Bearer {joined_a['session_token']}"},
     )
     assert response_ok.status_code == 201
+
+
+async def test_lan_addresses(client: AsyncClient, admin_token: str, monkeypatch) -> None:
+    path = "/api/v1/admin/lan-addresses"
+    assert (await client.get(path)).status_code == 401
+    ips = ["127.0.0.1", "192.168.1.2", "192.168.1.2", "10.1.1.1", "203.0.113.1", "169.254.1.2"]
+    monkeypatch.setattr("app.main.socket.getaddrinfo", lambda *_: [(2, 0, 0, "", (ip, 0)) for ip in ips])
+    response = await client.get(path, headers={"Authorization": f"Bearer {admin_token}"})
+    assert response.json() == ["10.1.1.1", "192.168.1.2"]

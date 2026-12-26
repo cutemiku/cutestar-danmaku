@@ -88,6 +88,10 @@ export function adminLogin(entry: string, username: string, password: string): P
   });
 }
 
+export function listLanAddresses(adminToken: string): Promise<string[]> {
+  return request<string[]>("/api/v1/admin/lan-addresses", { headers: authHeader(adminToken) });
+}
+
 export function listActivities(adminToken: string): Promise<Activity[]> {
   return request<Activity[]>("/api/v1/activities", { headers: authHeader(adminToken) });
 }

@@ -1,9 +1,11 @@
 import asyncio
 import logging
+import socket
 import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from ipaddress import IPv4Address, IPv4Network
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -323,6 +325,18 @@ async def create_danmaku(
         raise
     await _publish(activity.id, event)
     return _danmaku_json(danmaku)
+
+
+@app.get("/api/v1/admin/lan-addresses")
+def lan_addresses(_admin: str = Depends(get_admin)) -> list[str]:
+    """只给控制台提供候选地址。容器和多网卡环境仍需操作者确认。"""
+    networks = [IPv4Network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+    try:
+        records = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+    except OSError:
+        return []
+    addresses = {IPv4Address(record[4][0]) for record in records}
+    return [str(ip) for ip in sorted(addresses) if any(ip in network for network in networks)]
 
 
 @app.get("/api/v1/activities")
