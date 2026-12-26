@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Vortice.Direct3D;
@@ -50,24 +49,14 @@ public sealed class GpuDanmakuRenderer : IDanmakuRenderer
     private IDWriteTextFormat _textFormat = null!;
 
     // 弹幕状态
-    private readonly ConcurrentQueue<Entry> _pending = new();
-    private readonly List<Entry> _active = new();
+    private readonly DanmakuScheduler<Color4> _scheduler = new();
+    private bool _hasFrame;
     private readonly Dictionary<uint, ID2D1SolidColorBrush> _brushCache = new();
-    private readonly object _lock = new();
+    private string _fontFamily = "";
     private CancellationTokenSource? _cts;
     private Thread? _renderThread;
     private bool _started;
     private DateTime _lastFrame = DateTime.UtcNow;
-
-    private sealed class Entry
-    {
-        public required string Text { get; init; }
-        public required Color4 Color { get; init; }
-        public float X { get; set; }
-        public float Y { get; set; }
-        public float TextWidth { get; set; }
-        public int Lane { get; init; }
-    }
 
     public GpuDanmakuRenderer(OverlayConfig config)
     {
@@ -111,29 +100,18 @@ public sealed class GpuDanmakuRenderer : IDanmakuRenderer
 
     public void Push(string nickname, string content, string color)
     {
-        var displayText = DanmakuSanitizer.Sanitize(nickname, content);
-        var height = _hwnd != IntPtr.Zero ? GetWindowHeight() : 1080;
-        var maxLanes = Math.Max(1, height / _config.LaneHeight);
         var c = DanmakuColor.Parse(color);
-        _pending.Enqueue(new Entry
-        {
-            Text = displayText,
-            Color = new Color4(c.R / 255f, c.G / 255f, c.B / 255f, 1f),
-            Lane = Random.Shared.Next(0, maxLanes),
-        });
+        _scheduler.Push(DanmakuSanitizer.Sanitize(nickname, content), new Color4(c.R / 255f, c.G / 255f, c.B / 255f, 1f));
     }
 
     public void Clear()
     {
-        lock (_lock) { _active.Clear(); }
-        while (_pending.TryDequeue(out _)) { }
+        _scheduler.Clear();
     }
 
     public void SetConfig(OverlayConfig config)
     {
-        // 速度/透明度等参数在渲染循环中实时读取 _config；字号变化重建 textFormat。
-        // config 与 _config 是同一实例（MainWindow 传入），无需替换。
-        RecreateTextFormatIfNeeded();
+        // MainWindow 修改共享配置。DirectWrite 资源只在渲染线程更新。
     }
 
     #region 初始化
@@ -232,8 +210,9 @@ public sealed class GpuDanmakuRenderer : IDanmakuRenderer
 
     private IDWriteTextFormat CreateTextFormat()
     {
+        _fontFamily = _config.FontFamily;
         return _dwriteFactory.CreateTextFormat(
-            _config.FontFamily,
+            _fontFamily,
             Vortice.DirectWrite.FontWeight.Bold,
             Vortice.DirectWrite.FontStyle.Normal,
             Vortice.DirectWrite.FontStretch.Normal,
@@ -243,7 +222,7 @@ public sealed class GpuDanmakuRenderer : IDanmakuRenderer
     private void RecreateTextFormatIfNeeded()
     {
         if (_textFormat == null || _dwriteFactory == null) return;
-        if (Math.Abs(_textFormat.FontSize - (float)_config.FontSize) > 0.5f)
+        if (_textFormat.FontSize != (float)_config.FontSize || _fontFamily != _config.FontFamily)
         {
             _textFormat.Dispose();
             _textFormat = CreateTextFormat();
@@ -272,6 +251,13 @@ public sealed class GpuDanmakuRenderer : IDanmakuRenderer
         }
     }
 
+    private (double, double) Measure(string text)
+    {
+        using var layout = _dwriteFactory.CreateTextLayout(text, _textFormat, float.MaxValue, float.MaxValue);
+        var metrics = layout.Metrics;
+        return (metrics.Width, metrics.Height);
+    }
+
     private void RenderFrame()
     {
         if (_d2dContext == null) return;
@@ -285,45 +271,23 @@ public sealed class GpuDanmakuRenderer : IDanmakuRenderer
         var height = GetWindowHeight();
         if (width < 1 || height < 1) return;
 
-        // 队列中的弹幕进场
-        while (_pending.TryDequeue(out var entry))
-        {
-            using var layout = _dwriteFactory.CreateTextLayout(
-                entry.Text, _textFormat, float.MaxValue, float.MaxValue);
-            var metrics = layout.Metrics;
-            entry.TextWidth = metrics.Width;
-            entry.X = width;
-            entry.Y = entry.Lane * _config.LaneHeight + 8;
-            if (entry.Y + metrics.Height > height)
-                entry.Y = Math.Max(8, height - metrics.Height - 8);
-            lock (_lock) { _active.Add(entry); }
-        }
-
-        if (_active.Count == 0) return;
-
         RecreateTextFormatIfNeeded();
+        var active = _scheduler.Advance(width, height, _config.LaneHeight,
+            _fontFamily, _textFormat.FontSize, 1, _config.DanmakuSpeed * dt, _config.MaxConcurrent, Measure);
+        if (active.Count == 0 && !_hasFrame) return;
+        _hasFrame = active.Count != 0;
 
         _d2dContext.BeginDraw();
         _d2dContext.Clear(new Color4(0f, 0f, 0f, 0f)); // 全透明
 
-        lock (_lock)
+        foreach (var entry in active)
         {
-            for (int i = _active.Count - 1; i >= 0; i--)
-            {
-                var entry = _active[i];
-                entry.X -= (float)_config.DanmakuSpeed * dt;
-
-                if (entry.X + entry.TextWidth < -20)
-                {
-                    _active.RemoveAt(i);
-                    continue;
-                }
-
-                var rect = new Rect(entry.X, entry.Y, float.MaxValue, float.MaxValue);
-                var shadowRect = new Rect(entry.X + 1.5f, entry.Y + 1.5f, float.MaxValue, float.MaxValue);
-                _d2dContext.DrawText(entry.Text, _textFormat, shadowRect, _shadowBrush);
-                _d2dContext.DrawText(entry.Text, _textFormat, rect, GetBrush(entry.Color));
-            }
+            var x = (float)entry.X;
+            var y = (float)entry.Y;
+            var rect = new Rect(x, y, float.MaxValue, float.MaxValue);
+            var shadowRect = new Rect(x + 1.5f, y + 1.5f, float.MaxValue, float.MaxValue);
+            _d2dContext.DrawText(entry.Text, _textFormat, shadowRect, _shadowBrush);
+            _d2dContext.DrawText(entry.Text, _textFormat, rect, GetBrush(entry.Color));
         }
 
         _d2dContext.EndDraw();

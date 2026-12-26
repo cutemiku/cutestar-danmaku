@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
@@ -14,22 +13,12 @@ public sealed class SoftwareDanmakuRenderer : IDanmakuRenderer
 {
     private readonly System.Windows.Controls.Panel _host;
     private readonly Func<double> _getPixelsPerDip;
-    private readonly ConcurrentQueue<Entry> _pending = new();
-    private readonly List<Entry> _active = new();
+    private readonly DanmakuScheduler<System.Windows.Media.Color> _scheduler = new();
+    private bool _hasFrame;
     private readonly Dictionary<System.Windows.Media.Color, System.Windows.Media.Brush> _brushCache = new();
     private OverlayConfig _config = null!;
     private DateTime _lastFrame = DateTime.UtcNow;
     private bool _started;
-
-    private sealed class Entry
-    {
-        public required string Text { get; init; }
-        public required System.Windows.Media.Color Color { get; init; }
-        public double X { get; set; }
-        public double Y { get; set; }
-        public double TextWidth { get; set; }
-        public int Lane { get; init; }
-    }
 
     public SoftwareDanmakuRenderer(System.Windows.Controls.Panel host, Func<double> getPixelsPerDip)
     {
@@ -55,22 +44,13 @@ public sealed class SoftwareDanmakuRenderer : IDanmakuRenderer
 
     public void Push(string nickname, string content, string color)
     {
-        var displayText = DanmakuSanitizer.Sanitize(nickname, content);
-        var canvasH = _host.ActualHeight > 0 ? _host.ActualHeight : SystemParameters.PrimaryScreenHeight;
-        var maxLanes = Math.Max(1, (int)(canvasH / _config.LaneHeight));
-
-        _pending.Enqueue(new Entry
-        {
-            Text = displayText,
-            Color = DanmakuColor.Parse(color),
-            Lane = Random.Shared.Next(0, maxLanes),
-        });
+        var c = DanmakuColor.Parse(color);
+        _scheduler.Push(DanmakuSanitizer.Sanitize(nickname, content), c);
     }
 
     public void Clear()
     {
-        _active.Clear();
-        while (_pending.TryDequeue(out _)) { }
+        _scheduler.Clear();
         _host.Children.Clear();
     }
 
@@ -92,35 +72,18 @@ public sealed class SoftwareDanmakuRenderer : IDanmakuRenderer
         var canvasH = _host.ActualHeight;
         if (canvasW < 1 || canvasH < 1) return;
 
-        var shadowBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(179, 0, 0, 0)); // 黑色 70% 阴影（与 GPU 渲染器一致）
+        var active = _scheduler.Advance(canvasW, canvasH, _config.LaneHeight,
+            _config.FontFamily, _config.FontSize, _getPixelsPerDip(), _config.DanmakuSpeed * dt,
+            _config.MaxConcurrent, Measure);
+        if (active.Count == 0 && !_hasFrame) return;
+        _hasFrame = active.Count != 0;
 
-        while (_pending.TryDequeue(out var entry))
-        {
-            var ft = CreateFormattedText(entry.Text, GetBrush(entry.Color));
-            entry.TextWidth = ft.Width;
-            entry.X = canvasW;
-            entry.Y = entry.Lane * _config.LaneHeight + 8;
-            if (entry.Y + ft.Height > canvasH)
-                entry.Y = Math.Max(8, canvasH - ft.Height - 8);
-            _active.Add(entry);
-        }
-
-        if (_active.Count == 0) return;
-
+        var shadowBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(179, 0, 0, 0));
         var dv = new DrawingVisual();
         using (var dc = dv.RenderOpen())
         {
-            for (int i = _active.Count - 1; i >= 0; i--)
+            foreach (var entry in active)
             {
-                var entry = _active[i];
-                entry.X -= _config.DanmakuSpeed * dt;
-
-                if (entry.X + entry.TextWidth < -20)
-                {
-                    _active.RemoveAt(i);
-                    continue;
-                }
-
                 var text = CreateFormattedText(entry.Text, GetBrush(entry.Color));
                 var shadow = CreateFormattedText(entry.Text, shadowBrush);
                 dc.DrawText(shadow, new System.Windows.Point(entry.X + 1.5, entry.Y + 1.5));
@@ -143,6 +106,12 @@ public sealed class SoftwareDanmakuRenderer : IDanmakuRenderer
         created.Freeze();
         _brushCache[key] = created;
         return created;
+    }
+
+    private (double, double) Measure(string text)
+    {
+        var ft = CreateFormattedText(text, System.Windows.Media.Brushes.White);
+        return (ft.Width, ft.Height);
     }
 
     private FormattedText CreateFormattedText(string text, System.Windows.Media.Brush brush)
