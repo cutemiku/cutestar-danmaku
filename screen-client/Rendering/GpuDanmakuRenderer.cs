@@ -169,13 +169,13 @@ public sealed class GpuDanmakuRenderer : IDanmakuRenderer
             throw new InvalidOperationException("CreateSwapChainForComposition failed");
 
         // 4. DirectComposition 绑定
-        _dcompDevice = DirectComposition.CreateDevice(_d3dDevice.NativePointer);
+        _dcompDevice = DirectComposition.CreateDevice(dxgiDevice.NativePointer);
         if (_dcompDevice is null)
             throw new InvalidOperationException("DCompositionCreateDevice failed");
         ThrowHr(_dcompDevice.CreateTargetForHwnd(_hwnd, true, out _dcompTarget), "CreateTargetForHwnd");
         ThrowHr(_dcompDevice.CreateVisual(out _dcompVisual), "CreateVisual");
 
-        // 硬检测：某些精简/远程环境 dcomp.dll 为占位实现，返回 S_OK 但不产出对象
+        // 确认合成对象有效后再绑定交换链
         if (_dcompTarget is null || _dcompVisual is null)
             throw new InvalidOperationException(
                 "DirectComposition 不可用（CreateTargetForHwnd/CreateVisual 未产出对象），请使用 Software 或 Auto 模式");
@@ -406,12 +406,13 @@ public sealed class GpuDanmakuRenderer : IDanmakuRenderer
     private static void ReleaseCom<T>(T? com) where T : class
     {
         if (com is not null)
-            Marshal.Release(Marshal.GetIUnknownForObject(com));
+            Marshal.ReleaseComObject(com);
     }
 
     private void Cleanup()
     {
         _textFormat?.Dispose();
+        _dwriteFactory?.Dispose();
         foreach (var cached in _brushCache.Values) cached.Dispose();
         _brushCache.Clear();
         _shadowBrush?.Dispose();

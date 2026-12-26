@@ -105,13 +105,13 @@ SettingsWindow (托盘双击打开)
 |---|---|
 | `Auto` | 默认。优先尝试 GPU 渲染，失败自动降级到软件渲染 |
 | `Software` | 强制软件渲染（`DrawingVisual` + `CompositionTarget.Rendering`，任何机器可运行，同屏约 500-800 条） |
-| `Gpu` | 强制 GPU 渲染（D3D11 + Direct2D + DirectWrite + DirectComposition 原生透明窗口，同屏 2000+ 条，稳定 60fps） |
+| `Gpu` | 请求 GPU 渲染（D3D11 + Direct2D + DirectWrite + DirectComposition），初始化失败会记录原因并回退软件渲染 |
 
-两种渲染器视觉一致。GPU 渲染器需要环境支持 DirectComposition 与硬件加速；初始化失败（如远程桌面接管、虚拟显示适配器等）时，`Auto` 与 `Gpu` 模式均会自动回退到软件渲染，不会导致程序异常退出。
-
-> **GPU 渲染与远程桌面互斥**：GPU 渲染（DirectComposition）依赖真实的 GPU 桌面合成路径。当本机被远程控制/串流类软件接管（例如 UU 远程桌面、RDP、ToDesk、向日葵等，或其安装的虚拟显示适配器处于活动状态）时，硬件叠加合成会被旁路，`DirectComposition` 无法产出合成对象，GPU 加速随即失效并自动降级为软件渲染。因此即使本机配备独立显卡，只要在远程桌面环境下运行，GPU 渲染通常也是不可用的。如需完整 GPU 渲染，请在物理机本地控制台直连显示器运行；远程/串流环境下建议使用 `Auto` 或 `Software` 模式。
+`Auto` 和 `Gpu` 初始化失败时都会回退软件渲染。远控软件的安装状态不能用来判断 GPU 是否可用。实际表现取决于会话、显示驱动和远控软件的画面采集方式。现场测试时请区分本机桌面是否显示弹幕、远端能否看到弹幕，以及 GPU 是否初始化成功。不同会话应分别测试。
 
 渲染层只包含渲染语义，业务逻辑（WS 订阅、审核、抽奖）不渗入渲染层。
+
+在有可见桌面的 Windows 上，从仓库根目录运行 `dotnet run --project tests/ScreenGpu`，可直接检查 GPU 初始化、弹幕移动和清屏。测试在第一个显示器右上角显示约 3 秒的黑色窗口，只检查该区域的绿色像素，不保存图像。
 
 ## 弹幕排队与防重叠
 
